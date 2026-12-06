@@ -1,0 +1,14 @@
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${FZTG_DB_PASSWORD:?Set a unique PostgreSQL password}
+  backend:
+    environment:
+      FZTG_ORIGIN: ${FZTG_PUBLIC_ORIGIN:?Set the public HTTPS origin}
+      FZTG_INSECURE_COOKIE: "0"
+  web:
+    ports: !override
+      - "${FZTG_VPN_BIND_IP:?Set the host VPN interface IP}:443:443"
+    volumes:
+      - ./deploy/nginx-tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${FZTG_CERT_DIR:?Set the TLS certificate directory}:/etc/nginx/tls:ro

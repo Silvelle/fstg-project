@@ -7,5 +7,13 @@ label { display: block; margin-bottom: .75rem; }
 input { display: block; width: min(100%, 24rem); box-sizing: border-box; }
 input, button { font: inherit; padding: .4rem .65rem; }
 button { cursor: pointer; }
+.link { border: 0; padding: 0; color: #15509c; background: transparent; text-decoration: underline; }
+select { display: block; max-width: 100%; padding: .4rem; font: inherit; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .75rem; align-items: end; }
+.filters h3 { grid-column: 1 / -1; margin: 0; }
+.filters label { margin: 0; }
+.checkbox input { display: inline; width: auto; }
+summary { cursor: pointer; }
+section, details { margin-block: 1rem; }
 .employee span { margin-inline-start: .75rem; }
 [role="alert"] { color: #922c25; }

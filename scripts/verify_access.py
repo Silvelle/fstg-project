@@ -25,14 +25,14 @@ class Client:
         self.cookies = CookieJar()
         self.opener = build_opener(HTTPCookieProcessor(self.cookies))
 
-    def request(self, method, path, status, body=None, origin=ORIGIN, cookie=None):
+    def request(self, method, path, status, body=None, origin=ORIGIN, cookie=None, content_type=None, raw=False):
         headers = {"Origin": origin}
         if body is not None:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = content_type or "application/json"
         if cookie is not None:
             headers["Cookie"] = cookie
         request = Request(f"{ORIGIN}/api/v1{path}", method=method, headers=headers,
-                          data=None if body is None else json.dumps(body).encode())
+                          data=body if isinstance(body, bytes) else None if body is None else json.dumps(body).encode())
         try:
             response = self.opener.open(request, timeout=15)
         except HTTPError as err:
@@ -40,7 +40,7 @@ class Client:
         with response:
             assert response.code == status, (method, path, status, response.code, response.read())
             data = response.read()
-            return json.loads(data) if data else None
+            return data if raw else json.loads(data) if data else None
 
     def login(self, login, status=204, password=PASSWORD):
         self.request("POST", "/session", status, {"login": login, "password": password})
@@ -75,7 +75,7 @@ def main():
 
     approver = Client()
     approver.login("approver.demo")
-    approver.request("POST", "/requests/1/approval", 501)
+    approver.request("POST", "/requests/1/approval", 404, {"decision": "approved"})
     transport = Client()
     transport.login("transport.demo")
     assert [row["status"] for row in transport.request("GET", "/requests", 200)] == ["assigned"]

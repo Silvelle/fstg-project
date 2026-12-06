@@ -1,5 +1,5 @@
 openapi: 3.0.3
-info: {title: АС ФЗТГ, version: 0.2.0}
+info: {title: АС ФЗТГ, version: 1.0.0}
 servers: [{url: /api/v1}]
 paths:
   /health:
@@ -62,6 +62,19 @@ paths:
     get:
       summary: List up to 100 recent requests visible to the current user
       security: [{sessionCookie: []}]
+      parameters:
+        - {name: q, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string}}
+        - {name: route, in: query, schema: {type: string}}
+        - {name: vehicleType, in: query, schema: {type: string}}
+        - {name: driver, in: query, schema: {type: integer, format: int64}}
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {name: createdFrom, in: query, schema: {type: string, format: date}}
+        - {name: createdTo, in: query, schema: {type: string, format: date}}
+        - {name: deliveredFrom, in: query, schema: {type: string, format: date}}
+        - {name: deliveredTo, in: query, schema: {type: string, format: date}}
+        - {name: sort, in: query, schema: {type: string, enum: [pickup, created, status]}}
       responses:
         '200':
           description: Request summaries filtered on the server
@@ -78,6 +91,42 @@ paths:
                     department: {type: string}
                     status: {type: string}
         '401': {description: Missing or expired session}
+    post:
+      summary: Create a dispatcher draft and assign its permanent registration number
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody: {$ref: '#/components/requestBodies/Draft'}
+      responses:
+        '201': {description: Draft created; returns id and number}
+        '403': {description: Dispatcher role and matching origin required}
+        '422': {description: Invalid draft values}
+  /requests/{id}:
+    parameters: [{$ref: '#/components/parameters/RequestID'}]
+    get:
+      summary: Read the request, its approval steps, history, and attachment metadata
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Request details}
+        '404': {description: Request missing or not visible to this user}
+    put:
+      summary: Replace the editable fields of the caller's draft or returned request
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody: {$ref: '#/components/requestBodies/Draft'}
+      responses:
+        '200': {description: Draft saved; returns id and number}
+        '404': {description: No editable request for this user}
+        '422': {description: Invalid field values}
+  /requests/{id}/submit:
+    parameters: [{$ref: '#/components/parameters/RequestID'}]
+    post:
+      summary: Validate the caller's draft and open a new approval cycle
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      responses:
+        '204': {description: Submitted}
+        '404': {description: No editable request for this user}
+        '422': {description: Required values, dates, capacities, directories, or chain failed validation}
   /admin/users:
     get:
       summary: List active accounts and their organization settings
@@ -118,25 +167,216 @@ paths:
         '409': {description: Approval position already in use in that department}
   /requests/{id}/approval:
     post:
-      summary: Role gate only; approval workflow is not implemented yet
+      summary: Record the current approver's decision
       parameters:
         - {$ref: '#/components/parameters/Origin'}
-        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+        - {$ref: '#/components/parameters/RequestID'}
       security: [{sessionCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: {type: string, enum: [approved, rejected, rework]}
+                comment: {type: string, maxLength: 500, description: At least 10 characters for rejection or return}
       responses:
+        '204': {description: Decision recorded}
         '401': {description: Missing or expired session}
         '403': {description: Approver required or origin not allowed}
-        '501': {description: Approval is scheduled for Stage 5}
+        '404': {description: No pending step for this user}
+  /requests/{id}/availability:
+    parameters: [{$ref: '#/components/parameters/RequestID'}]
+    get:
+      summary: List suitable unbooked vehicles and available drivers with licence categories
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Resource options}
+        '404': {description: No approved request}
+  /requests/{id}/assign:
+    parameters: [{$ref: '#/components/parameters/RequestID'}]
+    post:
+      summary: Assign a vehicle and driver to an approved request
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vehicleId, driverId]
+              properties:
+                vehicleId: {type: integer, format: int64}
+                driverId: {type: integer, format: int64}
+      responses:
+        '204': {description: Assigned}
+        '409': {description: Resource is already booked for an overlapping interval}
+        '422': {description: Unsuitable resources}
+  /requests/{id}/execution:
+    parameters: [{$ref: '#/components/parameters/RequestID'}]
+    post:
+      summary: Record pickup, delivery, or closure in order
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [in_transit, delivered, closed]}
+                at: {type: string, format: date-time, nullable: true, description: Required for pickup and delivery}
+      responses:
+        '204': {description: State advanced}
+        '404': {description: No request in the required preceding state}
+        '422': {description: Invalid actual times or missing delivery proof}
+  /requests/{id}/documents:
+    parameters: [{$ref: '#/components/parameters/RequestID'}]
+    post:
+      summary: Upload an attachment or delivery proof (up to 10 MiB)
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '204': {description: Saved}
+        '404': {description: Upload not available in the request state}
+        '415': {description: Unsupported file content}
+  /requests/{id}/documents/{document}:
+    parameters:
+      - {$ref: '#/components/parameters/RequestID'}
+      - {name: document, in: path, required: true, schema: {type: integer, format: int64}}
+    get:
+      summary: Download a document attached to a visible request
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Attachment bytes}
+        '404': {description: Document missing or not visible}
+  /inbox:
+    get:
+      summary: List the current user's latest in-app notifications
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Notification list}
+  /catalog:
+    get:
+      summary: Read the available directories and vehicle types
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Available entries; administrators additionally receive full fleet details}
+  /schedule:
+    get:
+      summary: List active reservations for vehicles and drivers (transport role)
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Booking list with intervals}
+        '403': {description: Transport role required}
+  /admin/catalog/{kind}/{name}:
+    put:
+      summary: Create, enable, or disable a catalog entry
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Origin'}
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [address, cargo, counterparty]}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [active]
+              properties:
+                active: {type: boolean}
+      responses:
+        '204': {description: Catalog entry saved}
+        '403': {description: Administrator required}
+  /admin/fleet/{kind}/{name}:
+    put:
+      summary: Save a vehicle by plate number or a driver by licence number
+      security: [{sessionCookie: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Origin'}
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [vehicles, drivers]}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [vehicleType, category, weight, volume, active]
+                  properties:
+                    vehicleType: {type: string}
+                    category: {type: string}
+                    weight: {type: number}
+                    volume: {type: number}
+                    active: {type: boolean}
+                - type: object
+                  required: [name, categories, active]
+                  properties:
+                    name: {type: string}
+                    phone: {type: string}
+                    categories: {type: array, items: {type: string}}
+                    active: {type: boolean}
+      responses:
+        '204': {description: Fleet entry saved}
+        '403': {description: Administrator required}
+  /reports/{kind}:
+    get:
+      summary: Download a scoped export using the same filter parameters as the register
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, enum: [request, register, punctuality, workload]}}
+        - {name: format, in: query, required: true, schema: {type: string, enum: [pdf, csv, xlsx]}}
+        - {name: id, in: query, schema: {type: integer, format: int64}, description: Required for a single-request PDF}
+      responses:
+        '200': {description: Report file}
+        '400': {description: Invalid format, report, or filters}
+        '422': {description: Too many export rows; narrow the filters}
 components:
   securitySchemes:
     sessionCookie: {type: apiKey, in: cookie, name: fztg_session}
   parameters:
+    RequestID: {name: id, in: path, required: true, schema: {type: integer, format: int64}}
     Origin:
       name: Origin
       in: header
       required: true
       schema: {type: string}
       description: Must equal the configured frontend origin
+  requestBodies:
+    Draft:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              cargo: {type: string, nullable: true}
+              cargoType: {type: string, nullable: true}
+              origin: {type: string, nullable: true}
+              destination: {type: string, nullable: true}
+              counterparty: {type: string, nullable: true}
+              vehicleType: {type: string, nullable: true}
+              conditions: {type: string, nullable: true}
+              weight: {type: number, nullable: true}
+              volume: {type: number, nullable: true}
+              pickup: {type: string, format: date-time, nullable: true}
+              delivery: {type: string, format: date-time, nullable: true}
   schemas:
     User:
       type: object

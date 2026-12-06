@@ -2,13 +2,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError, roles } from "./api";
 import type { User } from "./api";
-
-type RequestSummary = { id: number; number: string; department: string; status: string };
-const statuses: Record<string, string> = {
-  draft: "Черновик", submitted: "На согласовании", rework: "На доработке",
-  approved: "Согласована", rejected: "Отклонена", assigned: "Назначена",
-  in_transit: "В пути", delivered: "Доставлена", closed: "Закрыта",
-};
+import { Register } from "./Workflow";
+import { Directories } from "./Directories";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -82,14 +77,11 @@ export function App() {
 function Workspace({ user, onError, refreshProfile }: {
   user: User; onError: (err: unknown) => void; refreshProfile: () => Promise<void>;
 }) {
-  const [requests, setRequests] = useState<RequestSummary[] | null>(null);
   const [users, setUsers] = useState<User[] | null>(null);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let active = true;
-    api<RequestSummary[]>("/requests").then((items) => { if (active) setRequests(items); })
-      .catch((err) => { if (active) onError(err); });
     if (user.role === "admin") {
       api<User[]>("/admin/users").then((items) => { if (active) setUsers(items); })
         .catch((err) => { if (active) onError(err); });
@@ -98,11 +90,8 @@ function Workspace({ user, onError, refreshProfile }: {
   }, [user.role, revision]); // Refresh on entry and after an admin change, not on a timer.
 
   return <>
-    <h2>Доступные заявки</h2>
-    {requests === null ? <p>Получаем список…</p> : requests.length === 0 ? <p>Нет доступных заявок.</p> :
-      <ul>{requests.map((request) => <li key={request.id}>
-        {request.number} · {request.department} · {statuses[request.status] ?? request.status}
-      </li>)}</ul>}
+    <Register user={user} onError={onError} />
+    {user.role === "admin" && <Directories onError={onError} />}
     {user.role === "admin" && <section>
       <h2>Подразделения и порядок согласования</h2>
       {users === null ? <p>Получаем список…</p> : users.map((employee) =>

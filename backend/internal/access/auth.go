@@ -48,10 +48,7 @@ func Register(mux *http.ServeMux, db *pgxpool.Pool, origin string, secure bool) 
 	mux.HandleFunc("GET /api/v1/requests", a.requireUser("", a.requests))
 	mux.HandleFunc("GET /api/v1/admin/users", a.requireUser("admin", a.users))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", a.sameOrigin(a.requireUser("admin", a.configureUser)))
-	mux.HandleFunc("POST /api/v1/requests/{id}/approval", a.sameOrigin(a.requireUser("approver",
-		func(w http.ResponseWriter, _ *http.Request, _ user) {
-			fail(w, http.StatusNotImplemented, "approval_not_implemented")
-		})))
+	a.registerWorkflow(mux)
 }
 
 func (a access) login(w http.ResponseWriter, r *http.Request) {

@@ -35,6 +35,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	access.Register(mux, db, os.Getenv("FZTG_ORIGIN"), os.Getenv("FZTG_INSECURE_COOKIE") != "1")
+	go access.StartNotifications(context.Background(), db)
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()

@@ -32,7 +32,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		fail(w, http.StatusUnsupportedMediaType, "json_required")
 		return false
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 	d.DisallowUnknownFields()
 	if err := d.Decode(dst); err != nil || d.Decode(new(any)) != io.EOF {
 		fail(w, http.StatusBadRequest, "invalid_json")
@@ -65,14 +65,12 @@ type requestSummary struct {
 }
 
 func (a access) requests(w http.ResponseWriter, r *http.Request, u user) {
-	// The role and department come from the session lookup, never query parameters.
-	rows, err := a.db.Query(r.Context(), `
-		SELECT request_id, registration_number, department, status
-		FROM transport_requests
-		WHERE $1 = 'admin'
-		   OR ($1 IN ('dispatcher', 'approver') AND department = $2)
-		   OR ($1 = 'transport' AND status IN ('approved', 'assigned', 'in_transit', 'delivered', 'closed'))
-		ORDER BY request_id DESC LIMIT 100`, u.Role, u.Department)
+	args, order, ok := requestFilters(w, r, u)
+	if !ok {
+		return
+	}
+	rows, err := a.db.Query(r.Context(), `SELECT r.request_id,r.registration_number,r.department,r.status
+		FROM transport_requests r WHERE `+requestScope+reportFilters+` ORDER BY `+order+` LIMIT 100`, args...)
 	if err != nil {
 		internalError(w, err)
 		return
