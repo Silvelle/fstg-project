@@ -1,0 +1,123 @@
+"""HTTP integration checks for the disposable stack started by verify-access.sh."""
+
+import json
+import os
+import subprocess
+from http.cookiejar import CookieJar
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+ORIGIN = os.environ["FZTG_ORIGIN"]
+PASSWORD = "local-integration-password"
+
+
+def compose(*args, stdin=None):
+    subprocess.run(["docker", "compose", "exec", "-T", *args],
+                   input=stdin, text=True, check=True, stdout=subprocess.DEVNULL)
+
+
+def sql(statement):
+    compose("db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "fztg", "-d", "as_fztg", "-c", statement)
+
+
+class Client:
+    def __init__(self):
+        self.cookies = CookieJar()
+        self.opener = build_opener(HTTPCookieProcessor(self.cookies))
+
+    def request(self, method, path, status, body=None, origin=ORIGIN, cookie=None):
+        headers = {"Origin": origin}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        if cookie is not None:
+            headers["Cookie"] = cookie
+        request = Request(f"{ORIGIN}/api/v1{path}", method=method, headers=headers,
+                          data=None if body is None else json.dumps(body).encode())
+        try:
+            response = self.opener.open(request, timeout=15)
+        except HTTPError as err:
+            response = err
+        with response:
+            assert response.code == status, (method, path, status, response.code, response.read())
+            data = response.read()
+            return json.loads(data) if data else None
+
+    def login(self, login, status=204, password=PASSWORD):
+        self.request("POST", "/session", status, {"login": login, "password": password})
+
+
+def main():
+    for role in ("dispatcher", "approver", "admin", "transport"):
+        compose("backend", "fztg-server", "set-password", f"{role}.demo", stdin=PASSWORD + "\n")
+
+    sql("""
+        INSERT INTO users(department, login, password_hash, full_name, email, role, approval_order)
+        VALUES ('Другой отдел', 'other.demo', '!LOGIN_DISABLED!', 'Другой диспетчер', 'other@example.invalid', 'dispatcher', NULL),
+               ('Логистика', 'second.demo', '!LOGIN_DISABLED!', 'Второй согласующий', 'second@example.invalid', 'approver', 2);
+        SELECT set_config('app.user_id', (SELECT user_id::text FROM users WHERE login = 'other.demo'), true);
+        INSERT INTO transport_requests(department, created_by)
+        SELECT department, user_id FROM users WHERE login = 'other.demo';
+    """)
+
+    dispatcher = Client()
+    dispatcher.request("GET", "/requests", 401)
+    dispatcher.request("POST", "/session", 403, {"login": "dispatcher.demo", "password": PASSWORD},
+                       origin="https://invalid.example")
+    dispatcher.login("dispatcher.demo")
+    cookie = next(iter(dispatcher.cookies))
+    assert cookie.has_nonstandard_attr("HttpOnly") and cookie.get_nonstandard_attr("SameSite") == "Strict"
+    assert dispatcher.request("GET", "/session", 200)["role"] == "dispatcher"
+    requests = dispatcher.request("GET", "/requests?department=other", 200)
+    assert len(requests) == 1 and requests[0]["department"] == "Логистика"
+    dispatcher.request("POST", "/requests/1/approval", 403)
+    dispatcher.request("PATCH", "/admin/users/2", 403, {"department": "Test", "approvalOrder": 4})
+    print("PASS Dispatcher sees own department only and cannot approve or administer")
+
+    approver = Client()
+    approver.login("approver.demo")
+    approver.request("POST", "/requests/1/approval", 501)
+    transport = Client()
+    transport.login("transport.demo")
+    assert [row["status"] for row in transport.request("GET", "/requests", 200)] == ["assigned"]
+    print("PASS Approver role gate and transport access scope")
+
+    admin = Client()
+    admin.login("admin.demo")
+    assert len(admin.request("GET", "/requests", 200)) == 2
+    accounts = admin.request("GET", "/admin/users", 200)
+    approver_id = next(account["id"] for account in accounts if account["login"] == "approver.demo")
+    path = f"/admin/users/{approver_id}"
+    admin.request("PATCH", path, 409, {"department": "Логистика", "approvalOrder": 2})
+    admin.request("PATCH", path, 204, {"department": "Новая дирекция", "approvalOrder": 3})
+    profile = approver.request("GET", "/session", 200)
+    assert profile["department"] == "Новая дирекция" and profile["approvalOrder"] == 3
+    assert approver.request("GET", "/requests", 200) == []
+    print("PASS Administrator can configure departments and approval order; duplicates are rejected")
+
+    token = f"{cookie.name}={cookie.value}"
+    dispatcher.request("DELETE", "/session", 403, origin="https://invalid.example")
+    dispatcher.request("GET", "/session", 200)
+    dispatcher.request("DELETE", "/session", 204)
+    Client().request("GET", "/session", 401, cookie=token)
+    print("PASS Cross-origin logout is blocked; valid logout revokes the server session")
+
+    dispatcher.login("dispatcher.demo")
+    sql("""UPDATE auth.sessions SET last_seen_at = now() - interval '30 minutes 1 second'
+           WHERE user_id = (SELECT user_id FROM users WHERE login = 'dispatcher.demo')""")
+    dispatcher.request("GET", "/session", 401)
+    print("PASS Session expires after 30 minutes idle")
+
+    for _ in range(5):
+        dispatcher.login("dispatcher.demo", 401, "wrong-password")
+    dispatcher.login("dispatcher.demo", 401)
+    sql("UPDATE users SET locked_until = now() - interval '1 second' WHERE login = 'dispatcher.demo'")
+    dispatcher.login("dispatcher.demo")
+    print("PASS Five failures lock out valid credentials until the lock expires")
+
+    compose("backend", "fztg-server", "set-password", "dispatcher.demo", stdin=PASSWORD + "\n")
+    dispatcher.request("GET", "/session", 401)
+    print("PASS Password reset revokes existing sessions")
+
+
+if __name__ == "__main__":
+    main()

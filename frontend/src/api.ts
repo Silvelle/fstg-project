@@ -1,0 +1,34 @@
+export class ApiError extends Error {
+  constructor(public status: number, public code: string) {
+    super(code);
+  }
+}
+
+export async function api<T>(path: string, method = "GET", data?: object): Promise<T> {
+  const response = await fetch(`/api/v1${path}`, {
+    method,
+    headers: data ? { "Content-Type": "application/json" } : undefined,
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(response.status, body?.error ?? "request_failed");
+  }
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+
+export type User = {
+  id: number;
+  login: string;
+  name: string;
+  department: string;
+  role: keyof typeof roles;
+  approvalOrder: number | null;
+};
+
+export const roles = {
+  dispatcher: "Диспетчер",
+  approver: "Согласующий",
+  transport: "Специалист транспортного отдела",
+  admin: "Администратор",
+};

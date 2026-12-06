@@ -18,12 +18,24 @@ services:
     build: backend
     environment:
       DATABASE_URL: postgres://fztg:local-dev-only@db/as_fztg?sslmode=disable
+      FZTG_ORIGIN: ${FZTG_ORIGIN:-http://localhost:${FZTG_PORT:-8080}}
+      FZTG_INSECURE_COOKIE: ${FZTG_INSECURE_COOKIE:-1}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  migrate:
+    image: postgres:16-alpine
+    entrypoint: ["psql", "-h", "db", "-U", "fztg", "-d", "as_fztg", "-f", "/002_access.sql"]
+    environment:
+      PGPASSWORD: local-dev-only
+    volumes:
+      - ./database/migrations/002_access.sql:/002_access.sql:ro
     depends_on:
       db: {condition: service_healthy}
   web:
     build: frontend
     ports: ["127.0.0.1:${FZTG_PORT:-8080}:80"]
-    depends_on: [backend]
+    depends_on:
+      backend: {condition: service_started, restart: true}
     healthcheck:
       test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/api/v1/health"]
       interval: 3s
