@@ -121,6 +121,25 @@ def main():
     Client().login("new.dispatcher", password=PASSWORD)
     print("PASS Administrator creates accounts; the one-time password must be replaced before any other access")
 
+    newcomer_id = next(a["id"] for a in admin.request("GET", "/admin/users", 200) if a["login"] == "new.dispatcher")
+    other_id = next(a["id"] for a in admin.request("GET", "/admin/users", 200) if a["login"] == "other.demo")
+    second_id = next(a["id"] for a in admin.request("GET", "/admin/users", 200) if a["login"] == "second.demo")
+    admin_id = admin.request("GET", "/session", 200)["id"]
+    dispatcher.request("DELETE", f"/admin/users/{newcomer_id}", 403)
+    admin.request("DELETE", f"/admin/users/{newcomer_id}", 403, origin="https://invalid.example")
+    admin.request("DELETE", f"/admin/users/{admin_id}", 409)
+    admin.request("DELETE", f"/admin/users/{other_id}", 409)  # has an unfinished draft
+    admin.request("DELETE", f"/admin/users/{newcomer_id}", 204)
+    newcomer.request("GET", "/session", 401)
+    Client().login("new.dispatcher", 401, PASSWORD)
+    assert all(a["login"] != "new.dispatcher" for a in admin.request("GET", "/admin/users", 200))
+    admin.request("DELETE", f"/admin/users/{newcomer_id}", 404)
+    admin.request("DELETE", f"/admin/users/{second_id}", 204)
+    admin.request("POST", "/admin/users", 201, {**account, "login": "second.approver", "role": "approver",
+                                                "department": "Логистика", "approvalOrder": 2})
+    print("PASS Administrator removes accounts: sessions end, history stays, approval position is freed, "
+          "self-removal and stranded drafts are refused")
+
     token = f"{cookie.name}={cookie.value}"
     dispatcher.request("DELETE", "/session", 403, origin="https://invalid.example")
     dispatcher.request("GET", "/session", 200)

@@ -218,6 +218,21 @@ paths:
         '403': {description: Administrator required or origin not allowed}
         '404': {description: Active user not found}
         '409': {description: Approval position already in use in that department}
+    delete:
+      summary: Remove an account (administrators only)
+      description: >
+        Closes sign-in, ends the user's sessions and frees the approval position.
+        The account row stays so requests and history remain readable.
+      parameters:
+        - {$ref: '#/components/parameters/Origin'}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      security: [{sessionCookie: []}]
+      responses:
+        '204': {description: Account removed}
+        '401': {description: Missing or expired session}
+        '403': {description: Administrator required or origin not allowed}
+        '404': {description: Active user not found}
+        '409': {description: "cannot_delete_self, last_admin, unfinished_requests (drafts or requests in rework) or pending_approvals (a request waits for this approver)"}
   /requests/{id}/approval:
     post:
       summary: Record the current approver's decision

@@ -22,6 +22,9 @@ export function App() {
     if (err instanceof ApiError && err.status === 401) {
       setUser(null);
       setError("Сеанс завершён. Войдите снова.");
+    } else if (err instanceof ApiError && err.code === "password_change_required") {
+      // The session cookie is shared by all tabs: another tab signed in with a one-time password.
+      api<User>("/session").then(setUser).catch(showError);
     } else {
       setError("Не удалось выполнить запрос.");
     }
@@ -99,10 +102,11 @@ function Workspace({ user, onError, refreshProfile }: {
     {user.role === "admin" && <section>
       <h2>Подразделения и порядок согласования</h2>
       {users === null ? <p>Получаем список…</p> : users.map((employee) =>
-        <EmployeeSettings key={employee.id} employee={employee} onError={onError} onSaved={async () => {
-          setRevision((value) => value + 1);
-          if (employee.id === user.id) await refreshProfile();
-        }} />)}
+        <EmployeeSettings key={employee.id} employee={employee} isSelf={employee.id === user.id} onError={onError}
+          onSaved={async () => {
+            setRevision((value) => value + 1);
+            if (employee.id === user.id) await refreshProfile();
+          }} />)}
     </section>}
     <details><summary>Сменить пароль</summary>
       <ChangePassword forced={false} onError={onError} onChanged={async () => {}} />
@@ -110,11 +114,31 @@ function Workspace({ user, onError, refreshProfile }: {
   </>;
 }
 
-function EmployeeSettings({ employee, onError, onSaved }: {
-  employee: User; onError: (err: unknown) => void; onSaved: () => Promise<void>;
+function EmployeeSettings({ employee, isSelf, onError, onSaved }: {
+  employee: User; isSelf: boolean; onError: (err: unknown) => void; onSaved: () => Promise<void>;
 }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+
+  async function remove() {
+    if (!window.confirm(`Удалить учётную запись «${employee.name}»? Вход будет закрыт, история заявок сохранится.`)) return;
+    setMessage("");
+    setBusy(true);
+    try {
+      await api<void>(`/admin/users/${employee.id}`, "DELETE");
+      await onSaved();
+    } catch (err) {
+      const reasons: Record<string, string> = {
+        unfinished_requests: "У сотрудника есть черновики или заявки на доработке.",
+        pending_approvals: "У сотрудника есть заявки, ожидающие его решения.",
+        last_admin: "Нельзя удалить последнего администратора.",
+        user_not_found: "Учётная запись уже удалена.",
+      };
+      if (err instanceof ApiError && reasons[err.code]) setMessage(reasons[err.code]);
+      else onError(err);
+      setBusy(false);
+    }
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -144,6 +168,7 @@ function EmployeeSettings({ employee, onError, onSaved }: {
       <label>Порядок согласования<input name="order" type="number" min={1} max={2147483647}
         defaultValue={employee.approvalOrder ?? ""} required /></label>}
     <button disabled={busy}>Сохранить</button>
+    {!isSelf && <button type="button" disabled={busy} onClick={remove}>Удалить</button>}
     <span role="status">{message}</span>
   </form>;
 }

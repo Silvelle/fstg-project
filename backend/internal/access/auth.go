@@ -52,6 +52,7 @@ func Register(mux *http.ServeMux, db *pgxpool.Pool, origin string, secure bool) 
 	mux.HandleFunc("GET /api/v1/admin/users", a.requireUser("admin", a.users))
 	mux.HandleFunc("POST /api/v1/admin/users", a.sameOrigin(a.requireUser("admin", a.createUser)))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", a.sameOrigin(a.requireUser("admin", a.configureUser)))
+	mux.HandleFunc("DELETE /api/v1/admin/users/{id}", a.sameOrigin(a.requireUser("admin", a.deleteUser)))
 	a.registerWorkflow(mux)
 }
 

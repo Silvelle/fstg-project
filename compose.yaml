@@ -28,7 +28,7 @@ services:
       migrate: {condition: service_completed_successfully}
   migrate:
     image: postgres:16-alpine
-    entrypoint: ["psql", "-h", "db", "-U", "fztg", "-d", "as_fztg", "-f", "/migrations/002_access.sql", "-f", "/migrations/003_workflow.sql", "-f", "/migrations/004_registration.sql"]
+    entrypoint: ["psql", "-h", "db", "-U", "fztg", "-d", "as_fztg", "-f", "/migrations/002_access.sql", "-f", "/migrations/003_workflow.sql", "-f", "/migrations/004_registration.sql", "-f", "/migrations/005_user_removal.sql"]
     environment:
       PGPASSWORD: ${FZTG_DB_PASSWORD:-local-dev-only}
     volumes:
