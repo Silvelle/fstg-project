@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: fztg
+      POSTGRES_DB: as_fztg
+      POSTGRES_PASSWORD: local-dev-only
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/migrations/001_baseline.sql:/docker-entrypoint-initdb.d/001_baseline.sql:ro
+      - ./database/seeds/demo.sql:/docker-entrypoint-initdb.d/999_demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fztg -d as_fztg"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  backend:
+    build: backend
+    environment:
+      DATABASE_URL: postgres://fztg:local-dev-only@db/as_fztg?sslmode=disable
+    depends_on:
+      db: {condition: service_healthy}
+  web:
+    build: frontend
+    ports: ["127.0.0.1:${FZTG_PORT:-8080}:80"]
+    depends_on: [backend]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/api/v1/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  verify:
+    profiles: [checks]
+    build: database/checks
+    environment:
+      FZTG_TEST_DSN: postgres://fztg:local-dev-only@db/as_fztg
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  pgdata:

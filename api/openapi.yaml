@@ -1,0 +1,25 @@
+openapi: 3.0.3
+info: {title: АС ФЗТГ, version: 0.1.0}
+servers: [{url: /api/v1}]
+paths:
+  /health:
+    get:
+      operationId: checkReadiness
+      summary: Check API connectivity to the baseline database
+      responses:
+        '200':
+          description: The request table is accessible
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: {status: {type: string, enum: [ready]}}
+        '503':
+          description: Database or schema unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties: {status: {type: string, enum: [unavailable]}}
