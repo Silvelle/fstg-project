@@ -85,7 +85,7 @@ func (a access) requests(w http.ResponseWriter, r *http.Request, u user) {
 
 func (a access) users(w http.ResponseWriter, r *http.Request, _ user) {
 	rows, err := a.db.Query(r.Context(), `
-		SELECT user_id, login, full_name, role, department, approval_order
+		SELECT user_id, login, full_name, role, department, approval_order, must_change_password
 		FROM users WHERE is_active
 		ORDER BY department, approval_order NULLS LAST, login`)
 	if err != nil {

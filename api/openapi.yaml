@@ -141,6 +141,59 @@ paths:
                 items: {$ref: '#/components/schemas/User'}
         '401': {description: Missing or expired session}
         '403': {description: Administrator required}
+    post:
+      summary: Create an account with a one-time password (administrators only)
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      security: [{sessionCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login, name, email, role, department]
+              properties:
+                login: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{2,99}$'}
+                name: {type: string, maxLength: 250}
+                email: {type: string, format: email, maxLength: 254}
+                role: {type: string, enum: [dispatcher, approver, transport, admin]}
+                department: {type: string, maxLength: 150}
+                approvalOrder: {type: integer, minimum: 1, nullable: true, description: Required for approvers, forbidden for other roles}
+      responses:
+        '201':
+          description: Account created; the password is returned only in this response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, temporaryPassword]
+                properties:
+                  user: {$ref: '#/components/schemas/User'}
+                  temporaryPassword: {type: string}
+        '400': {description: Invalid login, name, e-mail, role, department, or approval position}
+        '401': {description: Missing or expired session}
+        '403': {description: Administrator required or origin not allowed}
+        '409': {description: Login or approval position already in use}
+  /password:
+    put:
+      summary: Change the signed-in user's password and revoke their other sessions
+      parameters: [{$ref: '#/components/parameters/Origin'}]
+      security: [{sessionCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: {type: string, format: password}
+                newPassword: {type: string, format: password, minLength: 12, maxLength: 72, description: 12 to 72 bytes, different from the current password}
+      responses:
+        '204': {description: Password changed}
+        '400': {description: New password does not meet the rules}
+        '401': {description: Missing or expired session}
+        '403': {description: Current password is wrong or origin not allowed}
   /admin/users/{id}:
     patch:
       summary: Set the user's department and approval position (administrators only)
@@ -380,7 +433,7 @@ components:
   schemas:
     User:
       type: object
-      required: [id, login, name, department, role, approvalOrder]
+      required: [id, login, name, department, role, approvalOrder, mustChangePassword]
       properties:
         id: {type: integer, format: int64}
         login: {type: string}
@@ -388,3 +441,4 @@ components:
         department: {type: string}
         role: {type: string, enum: [dispatcher, approver, transport, admin]}
         approvalOrder: {type: integer, nullable: true}
+        mustChangePassword: {type: boolean, description: While true, every endpoint except /session and /password answers 403 password_change_required}

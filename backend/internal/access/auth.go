@@ -27,6 +27,8 @@ type user struct {
 	Role          string `json:"role"`
 	Department    string `json:"department"`
 	ApprovalOrder *int   `json:"approvalOrder"`
+	// MustChangePassword limits the session to changing the one-time password.
+	MustChangePassword bool `json:"mustChangePassword"`
 }
 
 type access struct {
@@ -43,10 +45,12 @@ func Register(mux *http.ServeMux, db *pgxpool.Pool, origin string, secure bool) 
 	}
 	a := access{db: db, origin: origin, secure: secure, dummyHash: dummyHash}
 	mux.HandleFunc("POST /api/v1/session", a.sameOrigin(a.login))
-	mux.HandleFunc("GET /api/v1/session", a.requireUser("", a.session))
+	mux.HandleFunc("GET /api/v1/session", a.authenticate("", true, a.session))
 	mux.HandleFunc("DELETE /api/v1/session", a.sameOrigin(a.logout))
+	mux.HandleFunc("PUT /api/v1/password", a.sameOrigin(a.authenticate("", true, a.changePassword)))
 	mux.HandleFunc("GET /api/v1/requests", a.requireUser("", a.requests))
 	mux.HandleFunc("GET /api/v1/admin/users", a.requireUser("admin", a.users))
+	mux.HandleFunc("POST /api/v1/admin/users", a.sameOrigin(a.requireUser("admin", a.createUser)))
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", a.sameOrigin(a.requireUser("admin", a.configureUser)))
 	a.registerWorkflow(mux)
 }
@@ -150,6 +154,12 @@ func sessionHash(r *http.Request) []byte {
 }
 
 func (a access) requireUser(role string, next func(http.ResponseWriter, *http.Request, user)) http.HandlerFunc {
+	return a.authenticate(role, false, next)
+}
+
+// authenticate resolves the session user. While the one-time password is still
+// in force, only handlers that pass allowPending are reachable.
+func (a access) authenticate(role string, allowPending bool, next func(http.ResponseWriter, *http.Request, user)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		hash := sessionHash(r)
@@ -163,14 +173,16 @@ func (a access) requireUser(role string, next func(http.ResponseWriter, *http.Re
 			FROM users AS u
 			WHERE s.token_hash = $1 AND s.user_id = u.user_id AND u.is_active
 			  AND s.last_seen_at > now() - interval '30 minutes'
-			RETURNING u.user_id, u.login, u.full_name, u.role, u.department, u.approval_order`, hash).
-			Scan(&u.ID, &u.Login, &u.Name, &u.Role, &u.Department, &u.ApprovalOrder)
+			RETURNING u.user_id, u.login, u.full_name, u.role, u.department, u.approval_order, u.must_change_password`, hash).
+			Scan(&u.ID, &u.Login, &u.Name, &u.Role, &u.Department, &u.ApprovalOrder, &u.MustChangePassword)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			http.SetCookie(w, a.cookie("", -1))
 			fail(w, http.StatusUnauthorized, "sign_in_required")
 		case err != nil:
 			internalError(w, err)
+		case u.MustChangePassword && !allowPending:
+			fail(w, http.StatusForbidden, "password_change_required")
 		case role != "" && u.Role != role:
 			fail(w, http.StatusForbidden, "forbidden")
 		default:
@@ -201,7 +213,7 @@ func SetPassword(ctx context.Context, db *pgxpool.Pool, login string, source io.
 		return err
 	}
 	password := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
-	if len(password) < 12 || len(password) > 72 || strings.ContainsAny(password, "\r\n") {
+	if !validPassword(password) {
 		return errors.New("provide a single password of 12 to 72 bytes on stdin")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost)

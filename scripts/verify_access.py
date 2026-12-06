@@ -94,6 +94,33 @@ def main():
     assert approver.request("GET", "/requests", 200) == []
     print("PASS Administrator can configure departments and approval order; duplicates are rejected")
 
+    account = {"login": "new.dispatcher", "name": "Новый диспетчер", "email": "new@example.invalid",
+               "role": "dispatcher", "department": "Новая дирекция", "approvalOrder": None}
+    dispatcher.request("POST", "/admin/users", 403, account)
+    admin.request("POST", "/admin/users", 403, account, origin="https://invalid.example")
+    admin.request("POST", "/admin/users", 400, {**account, "login": "Bad Login"})
+    admin.request("POST", "/admin/users", 400, {**account, "approvalOrder": 1})
+    admin.request("POST", "/admin/users", 400, {**account, "role": "approver"})
+    created = admin.request("POST", "/admin/users", 201, account)
+    temporary = created["temporaryPassword"]
+    assert created["user"]["mustChangePassword"] is True
+    admin.request("POST", "/admin/users", 409, account)
+    admin.request("POST", "/admin/users", 409, {**account, "login": "second.approver", "role": "approver",
+                                               "department": "Логистика", "approvalOrder": 2})
+    newcomer = Client()
+    newcomer.login("new.dispatcher", password=temporary)
+    assert newcomer.request("GET", "/session", 200)["mustChangePassword"] is True
+    newcomer.request("GET", "/requests", 403)
+    newcomer.request("PUT", "/password", 403, {"currentPassword": "wrong-password", "newPassword": PASSWORD})
+    newcomer.request("PUT", "/password", 400, {"currentPassword": temporary, "newPassword": "short"})
+    newcomer.request("PUT", "/password", 400, {"currentPassword": temporary, "newPassword": temporary})
+    newcomer.request("PUT", "/password", 204, {"currentPassword": temporary, "newPassword": PASSWORD})
+    assert newcomer.request("GET", "/session", 200)["mustChangePassword"] is False
+    assert newcomer.request("GET", "/requests", 200) == []
+    Client().login("new.dispatcher", 401, temporary)
+    Client().login("new.dispatcher", password=PASSWORD)
+    print("PASS Administrator creates accounts; the one-time password must be replaced before any other access")
+
     token = f"{cookie.name}={cookie.value}"
     dispatcher.request("DELETE", "/session", 403, origin="https://invalid.example")
     dispatcher.request("GET", "/session", 200)

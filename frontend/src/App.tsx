@@ -4,6 +4,7 @@ import { api, ApiError, roles } from "./api";
 import type { User } from "./api";
 import { Register } from "./Workflow";
 import { Directories } from "./Directories";
+import { ChangePassword, NewAccount } from "./Accounts";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -64,7 +65,9 @@ export function App() {
     {loading ? <p role="status">Загрузка…</p> : user ? <>
       <header><p><strong>{user.name}</strong><br />{roles[user.role]} · {user.department}</p>
         <button disabled={busy} onClick={signOut}>Выйти</button></header>
-      <Workspace user={user} onError={showError} refreshProfile={() => api<User>("/session").then(setUser)} />
+      {user.mustChangePassword
+        ? <ChangePassword forced onError={showError} onChanged={() => api<User>("/session").then(setUser)} />
+        : <Workspace user={user} onError={showError} refreshProfile={() => api<User>("/session").then(setUser)} />}
     </> : <form onSubmit={signIn}>
       <h2>Вход в систему</h2>
       <label>Логин<input name="login" autoComplete="username" required /></label>
@@ -92,6 +95,7 @@ function Workspace({ user, onError, refreshProfile }: {
   return <>
     <Register user={user} onError={onError} />
     {user.role === "admin" && <Directories onError={onError} />}
+    {user.role === "admin" && <NewAccount onError={onError} onCreated={() => setRevision((value) => value + 1)} />}
     {user.role === "admin" && <section>
       <h2>Подразделения и порядок согласования</h2>
       {users === null ? <p>Получаем список…</p> : users.map((employee) =>
@@ -100,6 +104,9 @@ function Workspace({ user, onError, refreshProfile }: {
           if (employee.id === user.id) await refreshProfile();
         }} />)}
     </section>}
+    <details><summary>Сменить пароль</summary>
+      <ChangePassword forced={false} onError={onError} onChanged={async () => {}} />
+    </details>
   </>;
 }
 

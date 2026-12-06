@@ -25,6 +25,7 @@ export type User = {
   department: string;
   role: keyof typeof roles;
   approvalOrder: number | null;
+  mustChangePassword: boolean;
 };
 
 export const roles = {
