@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -114,21 +113,18 @@ func (a access) configureUser(w http.ResponseWriter, r *http.Request, _ user) {
 		return
 	}
 	input.Department = strings.TrimSpace(input.Department)
-	if input.Department == "" || utf8.RuneCountInString(input.Department) > 150 ||
-		strings.ContainsRune(input.Department, 0) || (input.ApprovalOrder != nil && *input.ApprovalOrder < 1) {
+	if !plainText(input.Department, 150) || (input.ApprovalOrder != nil && *input.ApprovalOrder < 1) {
 		fail(w, http.StatusBadRequest, "invalid_organization_settings")
 		return
 	}
 
-	var role string
 	ctx := r.Context()
-	err = a.db.QueryRow(ctx, "SELECT role FROM users WHERE user_id = $1 AND is_active", id).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		fail(w, http.StatusNotFound, "user_not_found")
+	tx, role, department := a.lockAccount(w, r, id)
+	if tx == nil {
 		return
 	}
-	if err != nil {
-		internalError(w, err)
+	defer tx.Rollback(ctx)
+	if department != input.Department && !canLeaveDepartment(w, r, tx, id) {
 		return
 	}
 	if (role == "approver") != (input.ApprovalOrder != nil) {
@@ -136,17 +132,18 @@ func (a access) configureUser(w http.ResponseWriter, r *http.Request, _ user) {
 		return
 	}
 
-	cmd, err := a.db.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		UPDATE users SET department = $2, approval_order = $3
-		WHERE user_id = $1 AND is_active`, id, input.Department, input.ApprovalOrder)
+		WHERE user_id = $1`, id, input.Department, input.ApprovalOrder)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
 	var dbErr *pgconn.PgError
 	switch {
 	case errors.As(err, &dbErr) && dbErr.Code == "23505":
 		fail(w, http.StatusConflict, "approval_order_in_use")
 	case err != nil:
 		internalError(w, err)
-	case cmd.RowsAffected() == 0:
-		fail(w, http.StatusNotFound, "user_not_found")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

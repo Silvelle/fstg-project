@@ -83,7 +83,8 @@ func (a access) actorTx(ctx context.Context, u user) (pgx.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.user_id', $1, true)", strconv.FormatInt(u.ID, 10)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1), set_config('app.user_id', $2, true)`,
+		accountChangeLock, strconv.FormatInt(u.ID, 10)); err != nil {
 		tx.Rollback(ctx)
 		return nil, err
 	}
@@ -281,21 +282,18 @@ func (a access) detail(w http.ResponseWriter, r *http.Request, u user) {
 	if !ok {
 		return
 	}
-	var body []byte
-	err := a.db.QueryRow(r.Context(), `SELECT jsonb_build_object(
-		'request',to_jsonb(r),
+	a.sendQueryJSON(w, r, `SELECT jsonb_build_object(
+		'request',to_jsonb(r)||jsonb_build_object('creator_name',creator.full_name,
+			'plate_number',v.plate_number,'driver_name',driver.full_name),
 		'approval',coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.cycle_no,s.step_no)
 			FROM approval_steps s WHERE s.request_id=r.request_id),'[]'::jsonb),
-		'history',coalesce((SELECT jsonb_agg(to_jsonb(h) ORDER BY h.history_id)
-			FROM request_history h WHERE h.request_id=r.request_id),'[]'::jsonb),
-		'documents',coalesce((SELECT jsonb_agg(to_jsonb(d)-'file_data' ORDER BY d.document_id)
-			FROM documents d WHERE d.request_id=r.request_id),'[]'::jsonb))
-		FROM transport_requests r WHERE `+requestScope+` AND r.request_id=$3`, u.Role, u.Department, id).Scan(&body)
-	if err != nil {
-		workflowError(w, err)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Write(body)
+		'history',coalesce((SELECT jsonb_agg(to_jsonb(h)||jsonb_build_object('changed_by_name',actor.full_name)
+			ORDER BY h.history_id) FROM request_history h JOIN users actor ON actor.user_id=h.changed_by
+			WHERE h.request_id=r.request_id),'[]'::jsonb),
+		'documents',coalesce((SELECT jsonb_agg(to_jsonb(d) ORDER BY d.document_id) FROM (
+			SELECT document_id,request_id,uploaded_by,kind,file_name,mime_type,uploaded_at
+			FROM documents WHERE request_id=r.request_id) d),'[]'::jsonb))
+		FROM transport_requests r JOIN users creator ON creator.user_id=r.created_by
+		LEFT JOIN vehicles v ON v.vehicle_id=r.vehicle_id LEFT JOIN drivers driver ON driver.driver_id=r.driver_id
+		WHERE `+requestScope+` AND r.request_id=$3`, u.Role, u.Department, id)
 }

@@ -38,7 +38,7 @@ paths:
                 login: {type: string}
                 password: {type: string, format: password}
       responses:
-        '204': {description: Signed in}
+        '204': {description: Signed in; the previous session from this browser is revoked}
         '400': {description: Invalid input}
         '401': {description: Wrong credentials or temporary lockout}
         '403': {description: Origin not allowed}
@@ -106,7 +106,8 @@ paths:
       summary: Read the request, its approval steps, history, and attachment metadata
       security: [{sessionCookie: []}]
       responses:
-        '200': {description: Request details}
+        '200':
+          description: Request details include creator_name, plate_number and driver_name (both null until assignment), approval steps, history with changed_by_name, and document metadata
         '404': {description: Request missing or not visible to this user}
     put:
       summary: Replace the editable fields of the caller's draft or returned request
@@ -217,7 +218,7 @@ paths:
         '401': {description: Missing or expired session}
         '403': {description: Administrator required or origin not allowed}
         '404': {description: Active user not found}
-        '409': {description: Approval position already in use in that department}
+        '409': {description: "approval_order_in_use, or department transfer blocked by unfinished_requests or pending_approvals"}
     delete:
       summary: Remove an account (administrators only)
       description: >
@@ -232,7 +233,7 @@ paths:
         '401': {description: Missing or expired session}
         '403': {description: Administrator required or origin not allowed}
         '404': {description: Active user not found}
-        '409': {description: "cannot_delete_self, last_admin, unfinished_requests (drafts or requests in rework) or pending_approvals (a request waits for this approver)"}
+        '409': {description: "cannot_delete_self, last_admin, unfinished_requests (draft, submitted, or returned) or pending_approvals"}
   /requests/{id}/approval:
     post:
       summary: Record the current approver's decision
@@ -334,7 +335,7 @@ paths:
         '404': {description: Document missing or not visible}
   /inbox:
     get:
-      summary: List the current user's latest in-app notifications
+      summary: List the current user's latest in-app notifications for requests still visible to them
       security: [{sessionCookie: []}]
       responses:
         '200': {description: Notification list}

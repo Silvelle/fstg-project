@@ -85,6 +85,22 @@ def main():
     admin.login("admin.demo")
     assert len(admin.request("GET", "/requests", 200)) == 2
     accounts = admin.request("GET", "/admin/users", 200)
+    names = {account["id"]: account["name"] for account in accounts}
+    for client in (dispatcher, approver, transport, admin):
+        catalog = client.request("GET", "/catalog", 200)
+        assert catalog["vehicleTypes"] and any(entry["kind"] == "address" for entry in catalog["entries"])
+        if client is admin:
+            assert catalog["vehicles"] and all(driver["categories"] for driver in catalog["drivers"])
+        else:
+            assert catalog["drivers"] == [] and catalog["vehicles"] == []
+            client.request("GET", "/admin/users", 403)
+        detail = client.request("GET", "/requests/1", 200)
+        request = detail["request"]
+        assert request["status"] == "assigned" and request["plate_number"] == "DEMO-001"
+        assert request["driver_name"] == "Водитель 1 (пример)"
+        assert request["creator_name"] == names[request["created_by"]]
+        assert all(entry["changed_by_name"] == names[entry["changed_by"]] for entry in detail["history"])
+    assert approver.request("GET", "/inbox", 200)
     approver_id = next(account["id"] for account in accounts if account["login"] == "approver.demo")
     path = f"/admin/users/{approver_id}"
     admin.request("PATCH", path, 409, {"department": "Логистика", "approvalOrder": 2})
@@ -92,6 +108,8 @@ def main():
     profile = approver.request("GET", "/session", 200)
     assert profile["department"] == "Новая дирекция" and profile["approvalOrder"] == 3
     assert approver.request("GET", "/requests", 200) == []
+    approver.request("GET", "/requests/1", 404)
+    assert approver.request("GET", "/inbox", 200) == []
     print("PASS Administrator can configure departments and approval order; duplicates are rejected")
 
     account = {"login": "new.dispatcher", "name": "Новый диспетчер", "email": "new@example.invalid",
@@ -146,6 +164,13 @@ def main():
     dispatcher.request("DELETE", "/session", 204)
     Client().request("GET", "/session", 401, cookie=token)
     print("PASS Cross-origin logout is blocked; valid logout revokes the server session")
+
+    dispatcher.login("dispatcher.demo")
+    previous = next(iter(dispatcher.cookies))
+    dispatcher.login("approver.demo")
+    dispatcher.request("GET", "/session", 401, cookie=f"{previous.name}={previous.value}")
+    assert dispatcher.request("GET", "/session", 200)["role"] == "approver"
+    print("PASS Switching accounts retires the old token without clearing the replacement session")
 
     dispatcher.login("dispatcher.demo")
     sql("""UPDATE auth.sessions SET last_seen_at = now() - interval '30 minutes 1 second'

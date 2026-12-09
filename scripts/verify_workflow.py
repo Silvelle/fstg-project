@@ -66,6 +66,11 @@ def main():
     for url in (first_url, second_url):
         dispatcher.request("POST", url + "/submit", 204)
     assert approver.request("GET", "/inbox", 200)
+    for client, order, reason in ((dispatcher, None, "unfinished_requests"), (approver, 1, "pending_approvals")):
+        account = client.request("GET", "/session", 200)
+        path = f"/admin/users/{account['id']}"
+        assert admin.request("PATCH", path, 409, {"department": "Новая дирекция", "approvalOrder": order})["error"] == reason
+        assert admin.request("DELETE", path, 409)["error"] == reason
     dispatcher.request("POST", first_url + "/approval", 403, {"decision": "approved"})
     approver.request("POST", first_url + "/approval", 204, {"decision": "rework", "comment": "Review the route coordinates"})
     dispatcher.request("POST", first_url + "/submit", 204)

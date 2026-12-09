@@ -116,8 +116,9 @@ func (a access) login(w http.ResponseWriter, r *http.Request) {
 	hashToken := sha256.Sum256([]byte(token))
 	_, err = tx.Exec(ctx, "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE user_id = $1", id)
 	if err == nil {
-		// Expired sessions are unusable even before this cleanup runs.
-		_, err = tx.Exec(ctx, "DELETE FROM auth.sessions WHERE last_seen_at <= now() - interval '30 minutes'")
+		// Replacing the identity in this browser must also retire its previous token.
+		_, err = tx.Exec(ctx, `DELETE FROM auth.sessions
+			WHERE token_hash = $1 OR last_seen_at <= now() - interval '30 minutes'`, sessionHash(r))
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, "INSERT INTO auth.sessions (token_hash, user_id) VALUES ($1, $2)", hashToken[:], id)
@@ -178,7 +179,7 @@ func (a access) authenticate(role string, allowPending bool, next func(http.Resp
 			Scan(&u.ID, &u.Login, &u.Name, &u.Role, &u.Department, &u.ApprovalOrder, &u.MustChangePassword)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			http.SetCookie(w, a.cookie("", -1))
+			// A delayed response for an old session must not clear a newer login cookie.
 			fail(w, http.StatusUnauthorized, "sign_in_required")
 		case err != nil:
 			internalError(w, err)

@@ -159,8 +159,10 @@ func (a access) availability(w http.ResponseWriter, r *http.Request, _ user) {
 
 func (a access) inbox(w http.ResponseWriter, r *http.Request, u user) {
 	a.sendQueryJSON(w, r, `SELECT coalesce(jsonb_agg(to_jsonb(n) ORDER BY notification_id DESC),'[]')
-		FROM (SELECT notification_id,request_id,message,created_at FROM notifications
-		      WHERE recipient_id=$1 AND channel='in_app' ORDER BY notification_id DESC LIMIT 100) n`, u.ID)
+		FROM (SELECT n.notification_id,n.request_id,n.message,n.created_at FROM notifications n
+		      JOIN transport_requests r USING(request_id)
+		      WHERE `+requestScope+` AND n.recipient_id=$3 AND n.channel='in_app'
+		      ORDER BY n.notification_id DESC LIMIT 100) n`, u.Role, u.Department, u.ID)
 }
 
 func (a access) schedule(w http.ResponseWriter, r *http.Request, u user) {

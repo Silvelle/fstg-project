@@ -8,8 +8,55 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Serializes removals so two administrators cannot remove each other at once.
-const removalLock = 724005
+// Account changes take this lock exclusively; freight mutations take it shared.
+// Thus a transfer or removal cannot race with a draft or approval cycle being created.
+const accountChangeLock = 724005
+
+func (a access) lockAccount(w http.ResponseWriter, r *http.Request, id int64) (pgx.Tx, string, string) {
+	ctx := r.Context()
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		internalError(w, err)
+		return nil, "", ""
+	}
+	var role, department string
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", accountChangeLock); err == nil {
+		err = tx.QueryRow(ctx, `SELECT role, department FROM users
+			WHERE user_id = $1 AND is_active FOR UPDATE`, id).Scan(&role, &department)
+	}
+	if err == nil {
+		return tx, role, department
+	}
+	tx.Rollback(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, http.StatusNotFound, "user_not_found")
+	} else {
+		internalError(w, err)
+	}
+	return nil, "", ""
+}
+
+func canLeaveDepartment(w http.ResponseWriter, r *http.Request, tx pgx.Tx, id int64) bool {
+	// A submitted request can still be returned to its original dispatcher.
+	var blocker *string
+	err := tx.QueryRow(r.Context(), `
+		SELECT CASE
+		  WHEN EXISTS (SELECT 1 FROM transport_requests
+		               WHERE created_by = $1 AND status IN ('draft', 'submitted', 'rework')) THEN 'unfinished_requests'
+		  WHEN EXISTS (SELECT 1 FROM approval_steps s JOIN transport_requests r USING (request_id)
+		               WHERE s.approver_id = $1 AND s.decision = 'pending'
+		                 AND r.status = 'submitted' AND s.cycle_no = r.approval_cycle) THEN 'pending_approvals'
+		END`, id).Scan(&blocker)
+	if err != nil {
+		internalError(w, err)
+		return false
+	}
+	if blocker != nil {
+		fail(w, http.StatusConflict, *blocker)
+		return false
+	}
+	return true
+}
 
 // deleteUser deactivates the account instead of deleting its row: requests,
 // approval decisions and history reference users and must stay readable.
@@ -25,27 +72,11 @@ func (a access) deleteUser(w http.ResponseWriter, r *http.Request, actor user) {
 	}
 
 	ctx := r.Context()
-	tx, err := a.db.Begin(ctx)
-	if err != nil {
-		internalError(w, err)
+	tx, role, _ := a.lockAccount(w, r, id)
+	if tx == nil {
 		return
 	}
 	defer tx.Rollback(ctx)
-
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", removalLock); err != nil {
-		internalError(w, err)
-		return
-	}
-	var role string
-	err = tx.QueryRow(ctx, "SELECT role FROM users WHERE user_id = $1 AND is_active FOR UPDATE", id).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		fail(w, http.StatusNotFound, "user_not_found")
-		return
-	}
-	if err != nil {
-		internalError(w, err)
-		return
-	}
 
 	if role == "admin" {
 		var others int
@@ -60,23 +91,7 @@ func (a access) deleteUser(w http.ResponseWriter, r *http.Request, actor user) {
 		}
 	}
 
-	// Drafts can only be edited by their author, and a pending step can only be
-	// decided by its approver: removing either would strand the request.
-	var blocker *string
-	err = tx.QueryRow(ctx, `
-		SELECT CASE
-		  WHEN EXISTS (SELECT 1 FROM transport_requests
-		               WHERE created_by = $1 AND status IN ('draft', 'rework')) THEN 'unfinished_requests'
-		  WHEN EXISTS (SELECT 1 FROM approval_steps s JOIN transport_requests r USING (request_id)
-		               WHERE s.approver_id = $1 AND s.decision = 'pending'
-		                 AND r.status = 'submitted' AND s.cycle_no = r.approval_cycle) THEN 'pending_approvals'
-		END`, id).Scan(&blocker)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if blocker != nil {
-		fail(w, http.StatusConflict, *blocker)
+	if !canLeaveDepartment(w, r, tx, id) {
 		return
 	}
 
