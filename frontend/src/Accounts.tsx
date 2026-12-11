@@ -50,7 +50,22 @@ export function ChangePassword({ forced, onChanged, onError }: {
   </form>;
 }
 
-export function NewAccount({ onCreated, onError }: { onCreated: () => void; onError: (err: unknown) => void }) {
+export function DepartmentField({ departments, initial = "" }: { departments: string[]; initial?: string }) {
+  const [custom, setCustom] = useState(false);
+  return <>
+    <label>Подразделение<select name={custom ? undefined : "department"} defaultValue={initial} required
+      onChange={(event) => setCustom(event.target.selectedOptions[0].hasAttribute("data-new"))}>
+      <option value="" disabled>Выберите подразделение</option>
+      {departments.map((name) => <option key={name}>{name}</option>)}
+      <option data-new>Добавить подразделение…</option>
+    </select></label>
+    {custom && <label>Название нового подразделения<input name="department" maxLength={150} required /></label>}
+  </>;
+}
+
+export function NewAccount({ departments, onCreated, onError }: {
+  departments: string[]; onCreated: () => void; onError: (err: unknown) => void;
+}) {
   const [role, setRole] = useState<User["role"]>("dispatcher");
   const [message, setMessage] = useState("");
   const [temporary, setTemporary] = useState("");
@@ -94,7 +109,7 @@ export function NewAccount({ onCreated, onError }: { onCreated: () => void; onEr
       <label>E-mail<input name="email" type="email" maxLength={254} required /></label>
       <label>Роль<select value={role} onChange={(event) => setRole(event.target.value as User["role"])}>
         {Object.entries(roles).map(([id, title]) => <option value={id} key={id}>{title}</option>)}</select></label>
-      <label>Подразделение<input name="department" maxLength={150} required /></label>
+      <DepartmentField departments={departments} />
       {role === "approver" &&
         <label>Порядок согласования<input name="order" type="number" min={1} max={2147483647} required /></label>}
       <button disabled={busy}>Создать</button>
