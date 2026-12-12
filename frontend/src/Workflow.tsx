@@ -211,12 +211,13 @@ export function Register({ user, onError }: { user: User; onError: (err: unknown
       <button>Применить фильтры</button><button type="reset">Сбросить фильтры</button>
     </form></details>
     {listError ? <p role="alert">{listError} <button onClick={() => setRevision((value) => value + 1)}>Повторить</button></p> :
-      items === null ? <p role="status">Загружаем реестр…</p> : items.length ? <table>
-      <caption>Выберите номер, чтобы открыть карточку заявки</caption>
-      <thead><tr><th scope="col">Номер</th><th scope="col">Подразделение</th><th scope="col">Статус</th></tr></thead>
-      <tbody>{items.map((item) => <tr key={item.id}><th scope="row"><button className="link" onClick={() => select(item.id)}>{item.number}</button></th>
-        <td>{item.department}</td><td>{statuses[item.status]}</td></tr>)}</tbody>
-    </table> : <p>{filter ? "По выбранным условиям заявок нет. Измените или сбросьте фильтры." : "Доступных заявок пока нет."}</p>}
+      items === null ? <p role="status">Загружаем реестр…</p> : items.length ? <ul className="request-list" aria-label="Заявки">
+        {items.map((item) => <li key={item.id}>
+          <button onClick={() => select(item.id)}>
+            <strong>{item.number}</strong><span>{item.department}</span><span>{statuses[item.status]}</span>
+          </button>
+        </li>)}
+      </ul> : <p>{filter ? "По выбранным условиям заявок нет. Измените или сбросьте фильтры." : "Доступных заявок пока нет."}</p>}
     <details><summary>Уведомления ({inbox.length})</summary>
       {inbox.length ? <ul>{inbox.map((item) => <li key={item.notification_id}>{showDate(item.created_at)} — {
         item.message.replace(/: (approved|rejected|rework)(?=:|$)/, (_, key: string) => `: ${statuses[key]}`)}</li>)}</ul>
@@ -332,17 +333,18 @@ export function Register({ user, onError }: { user: User; onError: (err: unknown
 }
 
 function ApprovalForm({ busy, onDecision }: { busy: boolean; onDecision: (decision: string, comment: string) => void }) {
-  const [decision, setDecision] = useState("approved");
+  const [decision, setDecision] = useState("");
   const [comment, setComment] = useState("");
-  const needsReason = decision !== "approved";
+  const needsReason = decision === "rework" || decision === "rejected";
   return <form onSubmit={(event) => { event.preventDefault(); onDecision(decision, comment.trim()); }}>
-    <h3>Ваше решение</h3>
-    <label>Решение<select value={decision} onChange={(event) => setDecision(event.target.value)} disabled={busy}>
-      <option value="approved">Согласовать</option><option value="rework">Вернуть на доработку</option><option value="rejected">Отклонить</option>
-    </select></label>
+    <fieldset className="decision-options" disabled={busy}><legend>Ваше решение</legend>
+      {Object.entries({ approved: "Согласовать", rework: "Вернуть на доработку", rejected: "Отклонить" }).map(([value, title]) =>
+        <label key={value}><input type="radio" name="decision" value={value} required
+          checked={decision === value} onChange={() => setDecision(value)} />{title}</label>)}
+    </fieldset>
     <label>{needsReason ? "Причина (от 10 символов)" : "Комментарий (необязательно)"}<textarea value={comment}
       onChange={(event) => setComment(event.target.value)} required={needsReason} maxLength={500} disabled={busy} /></label>
-    <button disabled={busy || (needsReason && [...comment.trim()].length < 10)}>Подтвердить решение</button>
+    <button disabled={busy || !decision || (needsReason && [...comment.trim()].length < 10)}>Подтвердить решение</button>
   </form>;
 }
 
